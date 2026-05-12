@@ -10,8 +10,17 @@ strip_quotes = $(subst ",,$(1))
 
 EDK2_REPOSITORY := $(call strip_quotes,$(CONFIG_EDK2_REPOSITORY))
 EDK2_PLATFORMS_REPOSITORY := $(call strip_quotes,$(CONFIG_EDK2_PLATFORMS_REPOSITORY))
+
+#
+# CSMWRAP
+#
+EDK2_CSMWRAP_REPOSITORY := $(call strip_quotes,$(CONFIG_EDK2_CSMWRAP_REPOSITORY))
+
 EDK2_PATH_REPO_ROOT := $(word 3,$(subst /, ,$(EDK2_REPOSITORY)))
 export EDK2_PATH := $(WORKSPACE)/$(EDK2_PATH_REPO_ROOT)
+
+EDK2_CSMWRAP_PATH_REPO_ROOT := $(word 3,$(subst /, ,$(EDK2_CSMWRAP_REPOSITORY)))
+export EDK2_CSMWRAP_PATH := $(WORKSPACE)/$(EDK2_CSMWRAP_PATH_REPO_ROOT)
 
 define edk2_abspath
 $(if $(filter /%,$(1)),$(1),$(EDK2_PATH)/$(1))
@@ -330,6 +339,39 @@ ipxe_rom: $(EDK2_PATH)
 			$(EDK2_PATH)/UefiPayloadPkg/NetworkDrivers/ipxe.efi; \
 	fi \
 
+#
+# csmwrap
+#
+$(EDK2_CSMWRAP_PATH): $(WORKSPACE)
+	if [ ! -d "$(EDK2_CSMWRAP_PATH)" ]; then \
+		git clone --recurse-submodules \
+			$(CONFIG_EDK2_CSMWRAP_REPOSITORY) \
+			$(EDK2_CSMWRAP_PATH) -j5; \
+	fi
+	cd $(EDK2_CSMWRAP_PATH); \
+		echo "    Fetching new commits from $(CONFIG_EDK2_CSMWRAP_REPOSITORY)"; \
+		git fetch origin 2>/dev/null; \
+		if ! git rev-parse --verify -q \
+			$(CONFIG_EDK2_CSMWRAP_TAG_OR_REV)^{object} >/dev/null; then \
+			echo "    $(CONFIG_EDK2_CSMWRAP_TAG_OR_REV) is not a valid git reference"; \
+			exit 1; \
+		fi; \
+		if git status --ignore-submodules=dirty | grep -q -e clean -e "nothing added"; then \
+			echo "    Checking out csmwrap revision $(CONFIG_EDK2_CSMWRAP_TAG_OR_REV)"; \
+			git checkout --detach $(CONFIG_EDK2_CSMWRAP_TAG_OR_REV) -f; \
+			git submodule update --checkout --recursive; \
+		else \
+			echo "    Working directory not clean; will not overwrite"; \
+		fi; \
+		git submodule update --init --checkout
+
+#
+# build csmwrap
+#
+csmwrap: $(EDK2_CSMWRAP_PATH)
+	echo "    Building csmwrap"
+	$(MAKE) -C $(EDK2_CSMWRAP_PATH)
+
 checktools:
 	echo -n "EDK2: Checking uuid-dev:"
 	echo "#include <uuid/uuid.h>" > libtest.c
@@ -374,7 +416,7 @@ print:
 		-e 's/s /Build:          Silent/' \
 		-e 's/t /Toolchain:      /'
 
-prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) clean checktools logo gop_driver ipxe_rom
+prep: $(EDK2_PATH) $(EDK2_PLATFORMS_PATH) $(EDK2_CSMWRAP_PATH) clean checktools logo gop_driver ipxe_rom csmwrap
 	cd $(WORKSPACE); \
 		source $(EDK2_PATH)/edksetup.sh; \
 		unset CC; $(MAKE) -C $(EDK2_PATH)/BaseTools 2>&1; \
@@ -432,11 +474,11 @@ clean:
 distclean:
 	rm -rf $(WORKSPACE)
 
-.PHONY: $(EDK2_PATH) checktools logo UefiPayloadPkg UniversalPayload clean distclean
+	.PHONY: $(EDK2_PATH) $(EDK2_CSMWRAP_PATH) csmwrap checktools logo UefiPayloadPkg UniversalPayload clean distclean
 
 .PHONY: coreboot_capsule capsule_keys
 
-coreboot_capsule: $(EDK2_PATH)
+	coreboot_capsule: $(EDK2_PATH)
 	test -n "$(COREBOOT_ROM)"
 	test -n "$(COREBOOT_CAPSULE_OUT)"
 	test -f "$(COREBOOT_ROM)"
